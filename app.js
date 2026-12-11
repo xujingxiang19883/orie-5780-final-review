@@ -49,6 +49,7 @@ const chapterKeys = chapter => chapter.questions.map((_, i) => `${chapter.id}:${
 const answered = keys => keys.filter(key => read(answerKey + key).trim()).length;
 const isComplete = key => sharedCompletion.isComplete(key);
 const completed = keys => keys.filter(isComplete).length;
+const completionControlText = checked => checked ? 'Completed' : 'Mark complete';
 const completionText = keys => `${completed(keys)}/${keys.length} complete · ${answered(keys)} answered`;
 const points = section => section.questions.reduce((total, question) => total + question.points, 0);
 const examPoints = exam => exam.sections.reduce((total, section) => total + points(section), 0);
@@ -260,7 +261,7 @@ function questionCard(question, key, label, isMixed = false) {
     <textarea id="${h(answerId)}" data-key="${h(key)}" rows="${isMixed ? 2 : 4}" spellcheck="false" placeholder="${isMixed ? 'Write True or False. Explain any false statement.' : question.type === 'Multiple choice' ? 'Give your choice and explain why…' : 'Show your work or jot down a draft…'}">${h(read(answerKey + key))}</textarea>
     <div class="answer-buttons">
       <button class="button reveal-button" data-action="reveal" type="button" aria-controls="${h(solutionId)}" aria-expanded="false">Reveal solution</button>
-      <label class="complete-toggle"><input type="checkbox" data-completion-key="${h(key)}" aria-label="Mark question ${h(label)} complete" ${checked ? 'checked' : ''}><span>${checked ? 'Complete' : 'Mark complete'}</span></label>
+      <label class="complete-toggle"><input type="checkbox" data-completion-key="${h(key)}" ${checked ? 'checked' : ''}><span>${completionControlText(checked)}</span><span class="sr-only"> · Question ${h(label)}</span></label>
     </div>
     <section class="solution" id="${h(solutionId)}" aria-label="Worked solution" hidden>
       ${renderDetailedSolution(question,key,isMixed)}
@@ -488,7 +489,7 @@ function updateChapterProgress(chapter) {
   for (const button of main.querySelectorAll('[data-jump-key]')) {
     const checked = isComplete(button.dataset.jumpKey);
     button.dataset.complete = String(checked);
-    button.title = checked ? 'Complete' : 'Incomplete';
+    button.title = checked ? 'Completed' : 'Incomplete';
   }
 }
 
@@ -499,7 +500,7 @@ function refreshQuestionProgress() {
 
 function updateCompletionControl(input) {
   input.closest('.question').dataset.complete = String(input.checked);
-  input.nextElementSibling.textContent = input.checked ? 'Complete' : 'Mark complete';
+  input.nextElementSibling.textContent = completionControlText(input.checked);
 }
 
 function displayTime(seconds) {

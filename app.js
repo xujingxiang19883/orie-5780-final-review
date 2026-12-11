@@ -329,6 +329,59 @@ function renderChapter(chapter) {
   updateChapterProgress(chapter);
 }
 
+const completionGroups = [
+  ['Topics', chapters.map(chapter => [chapter.title, 'chapter/' + chapter.id, chapterKeys(chapter)])],
+  ['Mock Exams', exams.map(exam => [examLabel(exam) + ' · ' + exam.title, 'exam/' + exam.id + '/1', examKeys(exam)])]
+];
+
+function completionCountLabel(count, total) {
+  return `${count}/${total}${count === total ? ' · Complete' : ''}`;
+}
+
+function renderProgressGroups(countForKeys) {
+  return completionGroups.map(([label, entries]) => `
+    <section class="source-card">
+      <h2>${h(label)}</h2>
+      <ul>${entries.map(([title, route, keys]) => `
+        <li><a href="#${h(route)}">${h(title)}</a><span data-progress-group="${h(route)}">
+          ${completionCountLabel(countForKeys(keys), keys.length)}
+        </span></li>`).join('')}</ul>
+    </section>`).join('');
+}
+
+function renderPersonalProgress() {
+  main.innerHTML = `
+    <header class="headline">
+      <h1>My Progress</h1>
+      <p class="lead">Choose Mark complete under any practice or mock exam question to track your progress.</p>
+    </header>
+    <section class="source-card" aria-label="Your completion">
+      <h2 id="my-progress-count" aria-live="polite"></h2>
+      <progress id="my-progress-bar" class="card-progress" aria-label="Your completion" max="${allCompletionKeys.length}" value="0"></progress>
+      <p id="my-progress-storage" class="card-meta"></p>
+    </section>
+    <div id="my-progress-details" class="shared-progress-grid">${renderProgressGroups(completed)}</div>`;
+}
+
+function refreshPersonalProgress() {
+  const summary = document.querySelector('#my-progress-count');
+  if (!summary) return;
+  const count = completed(allCompletionKeys);
+  const total = allCompletionKeys.length;
+  const label = `${count}/${total} complete`;
+  if (summary.textContent !== label) summary.textContent = label;
+  document.querySelector('#my-progress-bar').value = count;
+  document.querySelector('#my-progress-storage').textContent = sharedCompletion.state.connected
+    ? 'This tab is connected as the owner. Completion changes appear in Shared Progress after syncing.'
+    : (persistent ? 'Your checkmarks are private to this browser and stay saved when you return.' : 'This browser is saving your checkmarks for this tab only.');
+  const rows = document.querySelectorAll('#my-progress-details [data-progress-group]');
+  const groups = completionGroups.flatMap(([, entries]) => entries);
+  rows.forEach((row, index) => {
+    const [, , keys] = groups[index];
+    row.textContent = completionCountLabel(completed(keys), keys.length);
+  });
+}
+
 function sharedProgressCount(keys) {
   return keys.filter(sharedCompletion.sharedComplete).length;
 }
@@ -381,13 +434,7 @@ function refreshSharedProgress() {
   if (snapshot) bar.value = snapshot.complete.size;
   if (snapshot && detail.dataset.revision !== String(snapshot.revision)) {
     detail.dataset.revision = String(snapshot.revision);
-    const row = (title,url,keys) => {
-      const count = sharedProgressCount(keys);
-      return `<li><a href="#${h(url)}">${h(title)}</a><span>${count}/${keys.length}${count === keys.length ? ' · Complete' : ''}</span></li>`;
-    };
-    detail.innerHTML = `
-      <section class="source-card"><h2>Topics</h2><ul>${chapters.map(c => row(c.title,'chapter/'+c.id,chapterKeys(c))).join('')}</ul></section>
-      <section class="source-card"><h2>Mock Exams</h2><ul>${exams.map(e => row(examLabel(e)+' · '+e.title,'exam/'+e.id+'/1',examKeys(e))).join('')}</ul></section>`;
+    detail.innerHTML = renderProgressGroups(sharedProgressCount);
   }
   document.querySelector('#owner-connect').hidden = connected;
   document.querySelector('#owner-progress-status').textContent = ownerMessage || (pending ? 'Unpublished changes are saved in this browser. Connect to continue.' : '');
@@ -430,6 +477,7 @@ function refreshCompletionViews() {
     card.querySelector('progress').value = done;
   }
   refreshQuestionProgress();
+  refreshPersonalProgress();
   refreshSharedProgress();
 }
 
@@ -467,7 +515,7 @@ function renderSources() {
       </section>
       <section class="source-card"><h2>How to Practice</h2>
         <ul>
-          <li>Type in the answer box to save a draft. Use Mark complete to update your progress on this device. <a href="#progress">Shared Progress</a> shows the site owner’s published completion marks.</li>
+          <li>Type in the answer box to save a draft. Use Mark complete to track your work in <a href="#my-progress">My Progress</a>. <a href="#progress">Shared Progress</a> shows the site owner’s published completion marks.</li>
           <li>Practice untimed or start a timer. By default the timer locks solutions until it ends. You can turn off that setting before starting.</li>
           <li>Choose Reveal solution for a cheat sheet reference, a step-by-step derivation, an intuitive explanation, and an answer check.</li>
         </ul>
@@ -628,15 +676,9 @@ main.addEventListener('change', event => {
 });
 
 window.addEventListener('storage', event => {
-  if (!event.key?.startsWith(completionKey)) return;
+  if (event.storageArea !== localStorage || !event.key?.startsWith(completionKey)) return;
   sessionData.delete(event.key);
-  const key = event.key.slice(completionKey.length);
-  const input = [...main.querySelectorAll('[data-completion-key]')].find(item => item.dataset.completionKey === key);
-  if (input) {
-    input.checked = isComplete(key);
-    updateCompletionControl(input);
-  }
-  refreshQuestionProgress();
+  refreshCompletionViews();
 });
 
 document.querySelector('.skip-link').addEventListener('click', event => {
@@ -733,6 +775,7 @@ function navigate(moveFocus = false) {
   else if (route === 'chapters') renderChapters();
   else if (route === 'sources') renderSources();
   else if (route === 'progress') renderSharedProgress();
+  else if (route === 'my-progress') renderPersonalProgress();
   else { nav = 'home'; renderHome(); }
   for (const link of document.querySelectorAll('[data-nav]')) {
     if (link.dataset.nav === nav) link.setAttribute('aria-current','page');

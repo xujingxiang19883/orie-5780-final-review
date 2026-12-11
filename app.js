@@ -5,6 +5,7 @@ const storageStatus = document.querySelector('#storage-status');
 const answerKey = 'orie5780-v1-answer:';
 const timerKey = 'orie5780-v1-timer:';
 const completionKey = 'orie5780-v1-complete:';
+const importKey = 'orie5780-previous-completion-imported';
 const sessionData = new Map();
 let persistent = true;
 try {
@@ -46,7 +47,7 @@ function timer(exam) {
 const testKeys = (exam, index) => exam.sections[index].questions.map((_, i) => `${exam.id}:${index}:${i}`);
 const chapterKeys = chapter => chapter.questions.map((_, i) => `${chapter.id}:${i}`);
 const answered = keys => keys.filter(key => read(answerKey + key).trim()).length;
-const isComplete = key => sharedCompletion.ownerComplete(key) ?? (read(completionKey + key) === '1');
+const isComplete = key => sharedCompletion.isComplete(key);
 const completed = keys => keys.filter(isComplete).length;
 const completionText = keys => `${completed(keys)}/${keys.length} complete · ${answered(keys)} answered`;
 const points = section => section.questions.reduce((total, question) => total + question.points, 0);
@@ -79,7 +80,7 @@ function examCards() {
       <span class="pill">${examLabel(exam)}</span>
       <h3>${h(exam.title)}</h3>
       <p>${h(exam.focus)}</p>
-      <span class="card-meta">${exam.minutes} minutes · ${examPoints(exam)} points · <span data-personal-count>${done === keys.length ? 'Exam complete' : `${done}/${keys.length} Complete`}</span></span>
+      <span class="card-meta">${exam.minutes} minutes · ${examPoints(exam)} points · <span data-completion-count>${done === keys.length ? 'Exam complete' : `${done}/${keys.length} Complete`}</span></span>
       ${progress(done,keys.length)}
     </a>`;
   }).join('')}</div>`;
@@ -126,7 +127,7 @@ function chapterCards(list) {
         data-search="${h([`Lecture ${chapter.lecture.replace(/^L0?/,'')}`,chapter.lecture, chapter.title, chapter.focus, chapter.source, ...chapter.questions.flatMap(q => [q.title, q.type, q.source])].join(' ').toLowerCase())}">
       <span class="pill ${chapter.supplement ? 'neutral' : 'green'}">${h(chapter.lecture)}</span>
       <h3>${h(chapter.title)}</h3><p>${h(chapter.focus)}</p>
-      <span data-personal-count class="card-meta ${done === keys.length ? 'complete-summary' : ''}">${done === keys.length ? 'Topic complete' : completionText(keys)}</span>
+      <span data-completion-count class="card-meta ${done === keys.length ? 'complete-summary' : ''}">${done === keys.length ? 'Topic complete' : completionText(keys)}</span>
       ${progress(done,chapter.questions.length)}
     </a>`;
   }).join('')}</div>`;
@@ -135,7 +136,7 @@ function chapterCards(list) {
 function renderChapters() {
   const done = chapters.filter(chapter => completed(chapterKeys(chapter)) === chapter.questions.length).length;
   main.innerHTML = `
-    <header class="headline"><h1>Practice by Topic</h1><p class="lead"><span id="personal-topic-total">${done}/${chapters.length}</span> topics complete · ${questionTotal} questions, including ${choiceTotal} multiple-choice questions</p></header>
+    <header class="headline"><h1>Practice by Topic</h1><p class="lead"><span id="topic-completion-total">${done}/${chapters.length}</span> topics complete · ${questionTotal} questions, including ${choiceTotal} multiple-choice questions</p></header>
     <div class="chapter-toolbar">
       <label for="search">Search topics</label>
       <input id="search" type="search" autocomplete="off" placeholder="e.g. PCA, Lecture 19, HW6">
@@ -260,7 +261,6 @@ function questionCard(question, key, label, isMixed = false) {
     <div class="answer-buttons">
       <button class="button reveal-button" data-action="reveal" type="button" aria-controls="${h(solutionId)}" aria-expanded="false">Reveal solution</button>
       <label class="complete-toggle"><input type="checkbox" data-completion-key="${h(key)}" aria-label="Mark question ${h(label)} complete" ${checked ? 'checked' : ''}><span>${checked ? 'Complete' : 'Mark complete'}</span></label>
-      <span class="shared-mark" data-shared-mark="${h(key)}" ${sharedCompletion.sharedComplete(key) ? '' : 'hidden'}>✓ Owner completed</span>
     </div>
     <section class="solution" id="${h(solutionId)}" aria-label="Worked solution" hidden>
       ${renderDetailedSolution(question,key,isMixed)}
@@ -281,7 +281,7 @@ function renderExam(exam,index) {
       ${exam.sections.map((other, i) => `<a href="#exam/${exam.id}/${i + 1}" aria-label="Section ${i+1} ${h(other.title)}"
         data-section="${i}" ${i === index ? 'aria-current="page"' : ''}>
         <span class="work-num">${num(i + 1)}</span><span class="work-name">${h(other.title)}</span></a>`).join('')}
-      </div><p class="sidebar-summary" id="exam-progress" aria-live="polite"></p><p class="shared-count" id="shared-exam-count"></p>
+      </div><p class="sidebar-summary" id="exam-progress" aria-live="polite"></p><p class="shared-count" id="completion-save-status" role="status"></p>
     </aside>
     <div class="work-main">
       <header class="exam-head">
@@ -313,7 +313,7 @@ function renderChapter(chapter) {
       <p class="kicker">${h(chapter.lecture)}</p><h1>${h(chapter.title)}</h1>
       <p class="lead">${h(chapter.focus)}</p>
       <div class="chapter-progress" aria-live="polite"><span id="chapter-progress"></span>${progress(completed(keys),keys.length)}</div>
-      <p class="shared-count" id="shared-topic-count"></p>
+      <p class="shared-count" id="completion-save-status" role="status"></p>
     </header>
     ${chapter.id === 'ethics' ? '<p class="notice">AI and Ethics is outside the final exam scope. This topic is supplementary.</p>' : ''}
     ${chapter.id === 'projects' ? '<p class="notice">The final excludes programming and PyTorch. These questions cover distance calculations, gradient diagnostics, and validation design from the projects.</p>' : ''}
@@ -349,136 +349,79 @@ function renderProgressGroups(countForKeys) {
     </section>`).join('');
 }
 
-function renderPersonalProgress() {
-  main.innerHTML = `
-    <header class="headline">
-      <h1>My Progress</h1>
-      <p class="lead">Choose Mark complete under any practice or mock exam question to track your progress.</p>
-    </header>
-    <section class="source-card" aria-label="Your completion">
-      <h2 id="my-progress-count" aria-live="polite"></h2>
-      <progress id="my-progress-bar" class="card-progress" aria-label="Your completion" max="${allCompletionKeys.length}" value="0"></progress>
-      <p id="my-progress-storage" class="card-meta"></p>
-    </section>
-    <div id="my-progress-details" class="shared-progress-grid">${renderProgressGroups(completed)}</div>`;
-}
-
-function refreshPersonalProgress() {
-  const summary = document.querySelector('#my-progress-count');
-  if (!summary) return;
-  const count = completed(allCompletionKeys);
-  const total = allCompletionKeys.length;
-  const label = `${count}/${total} complete`;
-  if (summary.textContent !== label) summary.textContent = label;
-  document.querySelector('#my-progress-bar').value = count;
-  document.querySelector('#my-progress-storage').textContent = sharedCompletion.state.connected
-    ? 'This tab is connected as the owner. Completion changes appear in Shared Progress after syncing.'
-    : (persistent ? 'Your checkmarks are private to this browser and stay saved when you return.' : 'This browser is saving your checkmarks for this tab only.');
-  const rows = document.querySelectorAll('#my-progress-details [data-progress-group]');
-  const groups = completionGroups.flatMap(([, entries]) => entries);
-  rows.forEach((row, index) => {
-    const [, , keys] = groups[index];
-    row.textContent = completionCountLabel(completed(keys), keys.length);
-  });
-}
-
-function sharedProgressCount(keys) {
-  return keys.filter(sharedCompletion.sharedComplete).length;
+function savedCompletionKeys() {
+  return read(importKey) ? [] : allCompletionKeys.filter(key => read(completionKey + key) === '1');
 }
 
 function renderSharedProgress() {
   main.innerHTML = `
-    <header class="headline"><h1>Shared Progress</h1>
-      <p class="lead">The site owner’s published completion across all topics and mock exams. Drafts and answer text stay in each browser.</p>
+    <header class="headline"><h1>Progress</h1>
+      <p class="lead">Everyone uses the same completion checkmarks. Mark a question complete or uncheck it to update the shared progress.</p>
     </header>
-    <section class="source-card" aria-label="Shared completion">
-      <h2 id="shared-progress-count">Loading progress…</h2>
-      <progress id="shared-progress-bar" class="card-progress" aria-label="Shared completion" max="${allCompletionKeys.length}" value="0" hidden></progress>
+    <section class="source-card" aria-label="Completion progress">
+      <h2 id="progress-count" aria-live="polite">Loading progress…</h2>
+      <progress id="progress-bar" class="card-progress" aria-label="Completion progress" max="${allCompletionKeys.length}" value="0" hidden></progress>
       <div class="shared-toolbar">
-        <p id="shared-progress-updated" class="card-meta" role="status"></p>
+        <p id="completion-save-status" class="card-meta" role="status"></p>
         <button type="button" class="button" data-action="refresh-progress">Refresh</button>
       </div>
     </section>
-    <div id="shared-progress-details" class="shared-progress-grid" hidden></div>
-    <details class="source-card owner-settings">
-      <summary>Owner Sync Settings</summary>
-      <p>Connect the owner’s GitHub account to publish completion changes from this tab.</p>
-      <form id="owner-connect">
-        <p>${ext(progressTokenSetup,'Create a fine-grained token on GitHub')}. Set repository access to <strong>Only select repositories</strong>, select <strong>orie-5780-completion</strong>, and grant <strong>Contents: Read and write</strong>.</p>
-        <label for="owner-token">Fine-grained token</label>
-        <input type="password" id="owner-token" name="token" required autocomplete="off" autocapitalize="none" spellcheck="false">
-        <label class="import-marks"><input type="checkbox" name="import-marks"> Include completion marks already saved in this browser</label>
-        <button type="submit" class="button primary">Connect for this tab</button>
-      </form>
-      <p id="owner-progress-status" class="card-meta" role="status"></p>
-      <div class="shared-toolbar">
-        <button type="button" class="button" data-action="retry-progress" hidden>Retry publishing</button>
-        <button type="button" class="button" data-action="disconnect-progress" hidden>Disconnect owner</button>
-      </div>
-    </details>`;
+    <section id="saved-completion" class="source-card" hidden>
+      <p>Add the checkmarks saved in this browser before progress became shared. This makes those checkmarks visible to everyone.</p>
+      <button type="button" class="button" data-action="include-saved-progress"></button>
+    </section>
+    <div id="progress-details" class="shared-progress-grid">${renderProgressGroups(completed)}</div>`;
 }
 
-function refreshSharedProgress() {
-  const panel = document.querySelector('#shared-progress-count');
-  if (!panel) return;
-  const {snapshot, connected, pending, reading, writing, ownerMessage, readError} = sharedCompletion.state;
-  const bar = document.querySelector('#shared-progress-bar');
-  const detail = document.querySelector('#shared-progress-details');
-  const progressTimestamp = snapshot?.updatedAt ? new Date(snapshot.updatedAt) : null;
-  const time = progressTimestamp && Number.isFinite(progressTimestamp.getTime()) ? new Intl.DateTimeFormat(undefined, {dateStyle:'medium',timeStyle:'short'}).format(progressTimestamp) : '';
-  panel.textContent = snapshot ? `${snapshot.complete.size}/${allCompletionKeys.length} complete` : (readError ? 'Shared progress unavailable' : 'Loading progress…');
-  document.querySelector('#shared-progress-updated').textContent = readError
-    ? (snapshot ? 'Showing the last loaded progress. Refresh to try again.' : 'Could not load the owner’s progress. Try refreshing.')
-    : (time ? `Last published ${time}` : (snapshot ? 'No completion changes have been published yet.' : ''));
-  bar.hidden = detail.hidden = !snapshot;
-  if (snapshot) bar.value = snapshot.complete.size;
-  if (snapshot && detail.dataset.revision !== String(snapshot.revision)) {
-    detail.dataset.revision = String(snapshot.revision);
-    detail.innerHTML = renderProgressGroups(sharedProgressCount);
-  }
-  document.querySelector('#owner-connect').hidden = connected;
-  document.querySelector('#owner-progress-status').textContent = ownerMessage || (pending ? 'Unpublished changes are saved in this browser. Connect to continue.' : '');
+function refreshProgressPage() {
+  const summary = document.querySelector('#progress-count');
+  if (!summary) return;
+  const {snapshot,pending,reading,readError} = sharedCompletion.state;
+  const total = allCompletionKeys.length;
+  const count = completed(allCompletionKeys);
+  const label = snapshot || pending ? `${count}/${total} complete` : (readError ? 'Progress unavailable' : 'Loading progress…');
+  if (summary.textContent !== label) summary.textContent = label;
+  const bar = document.querySelector('#progress-bar');
+  bar.hidden = !snapshot && !pending;
+  bar.value = count;
+  document.querySelector('#progress-details').hidden = !snapshot && !pending;
   document.querySelector('[data-action="refresh-progress"]').disabled = reading;
-  const disconnect = document.querySelector('[data-action="disconnect-progress"]');
-  disconnect.hidden = !connected;
-  disconnect.disabled = writing;
-  const retry = document.querySelector('[data-action="retry-progress"]');
-  retry.hidden = !connected || !pending;
-  retry.disabled = writing;
+  const rows = document.querySelectorAll('#progress-details [data-progress-group]');
+  const groups = completionGroups.flatMap(([, entries]) => entries);
+  rows.forEach((row,index) => {
+    const [, , keys] = groups[index];
+    row.textContent = completionCountLabel(completed(keys),keys.length);
+  });
+  const importCount = savedCompletionKeys().length;
+  document.querySelector('#saved-completion').hidden = !importCount;
+  document.querySelector('[data-action="include-saved-progress"]').textContent = `Share ${importCount} saved checkmark${importCount === 1 ? '' : 's'}`;
 }
 
 function refreshCompletionViews() {
-  const {snapshot, connected, pending} = sharedCompletion.state;
-  const waiting = connected && pending ? " · " + pending + " waiting to sync" : "";
+  const {snapshot,pending,writing,readError,writeError} = sharedCompletion.state;
   for (const input of main.querySelectorAll('[data-completion-key]')) {
     input.checked = isComplete(input.dataset.completionKey);
     updateCompletionControl(input);
   }
-  for (const mark of main.querySelectorAll('[data-shared-mark]')) {
-    mark.hidden = !sharedCompletion.sharedComplete(mark.dataset.sharedMark);
+  const saveStatus = document.querySelector('#completion-save-status');
+  if (saveStatus) {
+    const status = writeError ? 'Changes are waiting to sync. Use Progress to retry.'
+      : (pending || writing ? 'Saving completion changes…' : (readError ? 'Could not refresh progress.' : (snapshot ? 'Completion changes are shared with everyone.' : 'Loading progress…')));
+    if (saveStatus.textContent !== status) saveStatus.textContent = status;
   }
-  if (activeChapter && snapshot) {
-    const keys = chapterKeys(activeChapter);
-    document.querySelector('#shared-topic-count').textContent = `Owner progress · ${sharedProgressCount(keys)}/${keys.length} complete${waiting}`;
-  }
-  if (activeExam && snapshot) {
-    const keys = examKeys(activeExam);
-    document.querySelector('#shared-exam-count').textContent = `Owner progress · ${sharedProgressCount(keys)}/${keys.length} complete${waiting}`;
-  }
-  const topicTotal = document.querySelector('#personal-topic-total');
+  const topicTotal = document.querySelector('#topic-completion-total');
   if (topicTotal) topicTotal.textContent = `${chapters.filter(c => chapterKeys(c).every(isComplete)).length}/${chapters.length}`;
   for (const card of main.querySelectorAll('[data-completion-topic],[data-completion-exam]')) {
     const chapter = chapters.find(c => c.id === card.dataset.completionTopic);
     const keys = chapter ? chapterKeys(chapter) : examKeys(exams.find(e => e.id === card.dataset.completionExam));
     const done = completed(keys);
-    const label = card.querySelector('[data-personal-count]');
-    label.classList.toggle('complete-summary', done === keys.length);
+    const label = card.querySelector('[data-completion-count]');
+    label.classList.toggle('complete-summary',done === keys.length);
     label.textContent = done === keys.length ? (chapter ? 'Topic complete' : 'Exam complete') : (chapter ? completionText(keys) : `${done}/${keys.length} Complete`);
     card.querySelector('progress').value = done;
   }
   refreshQuestionProgress();
-  refreshPersonalProgress();
-  refreshSharedProgress();
+  refreshProgressPage();
 }
 
 function renderSources() {
@@ -515,7 +458,7 @@ function renderSources() {
       </section>
       <section class="source-card"><h2>How to Practice</h2>
         <ul>
-          <li>Type in the answer box to save a draft. Use Mark complete to track your work in <a href="#my-progress">My Progress</a>. <a href="#progress">Shared Progress</a> shows the site owner’s published completion marks.</li>
+          <li>Type in the answer box to save a draft. Use Mark complete to update the same <a href="#progress">Progress</a> that everyone sees.</li>
           <li>Practice untimed or start a timer. By default the timer locks solutions until it ends. You can turn off that setting before starting.</li>
           <li>Choose Reveal solution for a cheat sheet reference, a step-by-step derivation, an intuitive explanation, and an answer check.</li>
         </ul>
@@ -619,9 +562,15 @@ function finishTimer() {
 main.addEventListener('click', event => {
   const btn = event.target.closest('button[data-action]');
   if (!btn || btn.disabled) return;
-  if (btn.dataset.action === 'refresh-progress') sharedCompletion.refresh();
-  if (btn.dataset.action === 'retry-progress') sharedCompletion.flush();
-  if (btn.dataset.action === 'disconnect-progress') sharedCompletion.disconnect();
+  if (btn.dataset.action === 'refresh-progress') {
+    sharedCompletion.refresh();
+    sharedCompletion.flush();
+  }
+  if (btn.dataset.action === 'include-saved-progress') {
+    const keys = savedCompletionKeys();
+    write(importKey,'1');
+    sharedCompletion.includeSaved(keys);
+  }
   if (btn.dataset.action === 'reveal') setSolution(btn,btn.getAttribute('aria-expanded') !== 'true');
   if (btn.dataset.action === 'start' && activeExam) {
     const lock = Boolean(document.querySelector('#lock-solutions')?.checked);
@@ -653,32 +602,9 @@ main.addEventListener('input', event => {
   }
 });
 
-main.addEventListener('submit', event => {
-  if (event.target.id !== 'owner-connect') return;
-  event.preventDefault();
-  const field = event.target.elements.namedItem('token');
-  const submit = event.target.querySelector('button[type="submit"]');
-  const importMarks = event.target.elements.namedItem('import-marks').checked;
-  const keys = importMarks ? allCompletionKeys.filter(key => read(completionKey + key) === '1') : [];
-  const token = field.value.trim();
-  field.value = '';
-  submit.disabled = true;
-  sharedCompletion.connect(token, keys).finally(() => { submit.disabled = false; });
-});
-
 main.addEventListener('change', event => {
   const input = event.target;
-  if (!input.matches('input[data-completion-key]')) return;
-  const key = input.dataset.completionKey;
-  if (!sharedCompletion.mark(key,input.checked)) write(completionKey + key,input.checked ? '1' : '');
-  updateCompletionControl(input);
-  refreshQuestionProgress();
-});
-
-window.addEventListener('storage', event => {
-  if (event.storageArea !== localStorage || !event.key?.startsWith(completionKey)) return;
-  sessionData.delete(event.key);
-  refreshCompletionViews();
+  if (input.matches('input[data-completion-key]')) sharedCompletion.mark(input.dataset.completionKey,input.checked);
 });
 
 document.querySelector('.skip-link').addEventListener('click', event => {
@@ -774,8 +700,7 @@ function navigate(moveFocus = false) {
   } else if (route === 'exams') renderExams();
   else if (route === 'chapters') renderChapters();
   else if (route === 'sources') renderSources();
-  else if (route === 'progress') renderSharedProgress();
-  else if (route === 'my-progress') renderPersonalProgress();
+  else if (route === 'progress' || route === 'my-progress') { nav = 'progress'; renderSharedProgress(); }
   else { nav = 'home'; renderHome(); }
   for (const link of document.querySelectorAll('[data-nav]')) {
     if (link.dataset.nav === nav) link.setAttribute('aria-current','page');

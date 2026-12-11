@@ -281,3 +281,21 @@ dialog::backdrop { background: rgba(15,30,55,.55); }
 .chapter-progress .card-progress { width: min(200px, 100%); margin: 0; height: 6px; }
 .chapter-jump [data-complete="true"] { border-color: #a2bfaf; background: var(--green-bg); color: var(--green); }
 .work-links [data-complete="true"] .work-num::after { content: ' ✓'; font-size: .78em; }
+
+.shared-progress-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+.shared-progress-grid ul { list-style: none; padding: 0; }
+.shared-progress-grid li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.shared-progress-grid li span { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.shared-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
+.shared-toolbar p { margin: 0; }
+.shared-count { color: var(--muted); font-size: .9rem; margin: 6px 0 0; }
+.shared-count:empty, #owner-progress-status:empty { display: none; }
+.shared-mark { padding: 3px 8px; border-radius: 6px; background: var(--green-bg); color: var(--green); font-size: .85rem; font-weight: 700; }
+.owner-settings { margin-top: 16px; }
+.owner-settings > summary { margin-bottom: 10px; cursor: pointer; font-weight: 700; }
+.owner-settings input[type="password"] { display: block; width: min(100%, 26rem); border: 1px solid var(--border); padding: 8px; border-radius: 6px; }
+.import-marks { display: flex; align-items: baseline; gap: 8px; margin: 10px 0; }
+#owner-progress-status { margin: 12px 0 0; }
+@media (max-width: 640px) {
+  .shared-progress-grid { grid-template-columns: 1fr; }
+}
